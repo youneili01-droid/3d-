@@ -1,279 +1,305 @@
 -- ============================================
--- 秋雨脚本 - VR风格3D面板 + 绕圈 手机版
--- 面板不倾斜 正面朝向 第一版UI风格
+-- 秋雨脚本 - 完整功能 + 3D面板 + 骨骼透视
 -- ============================================
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
-local UserInputService = game:GetService("UserInputService")
 local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
 
-local LocalPlayer = Players.LocalPlayer
-local char, root, hum
-
-local function SetupChar()
-    char = LocalPlayer.Character or LocalPlayer.CharacterAdded:Wait()
-    root = char:WaitForChild("HumanoidRootPart")
-    hum = char:WaitForChild("Humanoid")
-end
-SetupChar()
-LocalPlayer.CharacterAdded:Connect(SetupChar)
+local player = Players.LocalPlayer
+local character = player.Character or player.CharacterAdded:Wait()
+local root = character:WaitForChild("HumanoidRootPart")
+local hum = character:WaitForChild("Humanoid")
 
 -- ==================== 状态 ====================
-local Circling = false
-local CircleTarget = nil
-local CircleAngle = 0
-local CircleSpeed = 2
-local CircleConnection = nil
-local SelectedTarget = nil
+local State = {
+    Flying = false, Spinning = false, Circling = false,
+    NoClip = false, InfJump = false, Speed = 1,
+    ESP = false, ESPBox = false, ESPName = false, ESPHealth = false, ESPDistance = false, ESPTracers = false,
+    ESPBones = false, -- 骨骼透视
+    Aimbot = false, AimbotVisible = false, Hitbox = false, HitboxSize = 5,
+}
 
--- ==================== 绕圈功能 ====================
-local function StartCircling(target)
-    if Circling then StopCircling() end
-    if not target or not target.Character or not target.Character:FindFirstChild("HumanoidRootPart") or not root then return end
-    
-    Circling = true
-    CircleTarget = target
-    CircleAngle = math.random() * math.pi * 2
-    
-    local radius = 8
-    local heightOffset = 3
-    local smoothness = 0.5
-    
-    CircleConnection = RunService.Heartbeat:Connect(function()
-        if not Circling or not CircleTarget then StopCircling(); return end
-        local tc = CircleTarget.Character
-        if not tc then StopCircling(); return end
-        local tr = tc:FindFirstChild("HumanoidRootPart")
-        if not tr or not root or not root.Parent then StopCircling(); return end
-        
-        CircleAngle = CircleAngle + (CircleSpeed * 0.05)
-        
-        local targetPos = tr.Position
-        local targetX = targetPos.X + radius * math.cos(CircleAngle)
-        local targetZ = targetPos.Z + radius * math.sin(CircleAngle)
-        local targetY = targetPos.Y + heightOffset
-        
-        root.CFrame = CFrame.new(root.Position:Lerp(Vector3.new(targetX, targetY, targetZ), smoothness))
+local Comp = {
+    FlyBV=nil, FlyConn=nil, FlyK1=nil, FlyK2=nil,
+    SpinAV=nil, CircleConn=nil, CircleTarget=nil, CircleAngle=0,
+    JumpConn=nil, NoClipConn=nil, SelTarget=nil, ESPConns={},
+    AimbotConn=nil, HitboxConn=nil, HitboxParts={}, TrollObjs={},
+    BoneData={}, -- 骨骼数据
+}
+
+-- ==================== 功能函数(完整保留) ====================
+local function StartFly()
+    if State.Flying then return end; State.Flying = true
+    local bv = Instance.new("BodyVelocity"); bv.MaxForce = Vector3.new(1,1,1)*50000; bv.Velocity = Vector3.zero; bv.Parent = root; Comp.FlyBV = bv
+    local md, ud, sp = Vector3.zero, 0, 50
+    Comp.FlyConn = RunService.Heartbeat:Connect(function()
+        if not State.Flying or not Comp.FlyBV then return end; local cam = workspace.CurrentCamera; if not cam then return end
+        local fw = cam.CFrame.LookVector * Vector3.new(1,0,1); local rt = cam.CFrame.RightVector * Vector3.new(1,0,1)
+        local mv = (fw * -md.Z) + (rt * md.X) + Vector3.new(0, ud, 0)
+        Comp.FlyBV.Velocity = mv.Magnitude > 0.1 and mv.Unit * sp or Vector3.zero
     end)
+    Comp.FlyK1 = UserInputService.InputBegan:Connect(function(i,g) if g then return end
+        if i.KeyCode == Enum.KeyCode.W then md += Vector3.new(0,0,-1) elseif i.KeyCode == Enum.KeyCode.S then md += Vector3.new(0,0,1)
+        elseif i.KeyCode == Enum.KeyCode.A then md += Vector3.new(-1,0,0) elseif i.KeyCode == Enum.KeyCode.D then md += Vector3.new(1,0,0)
+        elseif i.KeyCode == Enum.KeyCode.Space then ud = 1 elseif i.KeyCode == Enum.KeyCode.LeftControl then ud = -1 end end)
+    Comp.FlyK2 = UserInputService.InputEnded:Connect(function(i)
+        if i.KeyCode == Enum.KeyCode.W then md -= Vector3.new(0,0,-1) elseif i.KeyCode == Enum.KeyCode.S then md -= Vector3.new(0,0,1)
+        elseif i.KeyCode == Enum.KeyCode.A then md -= Vector3.new(-1,0,0) elseif i.KeyCode == Enum.KeyCode.D then md -= Vector3.new(1,0,0)
+        elseif i.KeyCode == Enum.KeyCode.Space then ud = 0 elseif i.KeyCode == Enum.KeyCode.LeftControl then ud = 0 end end)
+end
+local function StopFly() State.Flying = false; if Comp.FlyBV then Comp.FlyBV:Destroy(); Comp.FlyBV = nil end; if Comp.FlyConn then Comp.FlyConn:Disconnect(); Comp.FlyConn = nil end; if Comp.FlyK1 then Comp.FlyK1:Disconnect(); Comp.FlyK1 = nil end; if Comp.FlyK2 then Comp.FlyK2:Disconnect(); Comp.FlyK2 = nil end end
+
+local function StartSpin() if State.Spinning then return end; State.Spinning = true; hum.AutoRotate = false; if root:FindFirstChild("SpinRotator") then root.SpinRotator:Destroy() end; local av = Instance.new("BodyAngularVelocity"); av.Name = "SpinRotator"; av.MaxTorque = Vector3.new(0,math.huge,0); av.AngularVelocity = Vector3.new(0,70,0); av.Parent = root; Comp.SpinAV = av end
+local function StopSpin() State.Spinning = false; if Comp.SpinAV then Comp.SpinAV:Destroy(); Comp.SpinAV = nil end; hum.AutoRotate = true end
+
+local function StartCircle(target) if State.Circling then StopCircle() end; if not target or not target.Character or not target.Character:FindFirstChild("HumanoidRootPart") or not root then return end; State.Circling = true; Comp.CircleTarget = target; Comp.CircleAngle = math.random()*math.pi*2; local r, ho, sm = 8, 3, 0.5; Comp.CircleConn = RunService.Heartbeat:Connect(function() if not State.Circling or not Comp.CircleTarget then StopCircle(); return end; local tc = Comp.CircleTarget.Character; if not tc then StopCircle(); return end; local tr = tc:FindFirstChild("HumanoidRootPart"); if not tr or not root or not root.Parent then StopCircle(); return end; Comp.CircleAngle += 0.1; local tp = tr.Position; root.CFrame = CFrame.new(root.Position:Lerp(Vector3.new(tp.X+r*math.cos(Comp.CircleAngle), tp.Y+ho, tp.Z+r*math.sin(Comp.CircleAngle)), sm)) end) end
+local function StopCircle() State.Circling = false; Comp.CircleTarget = nil; if Comp.CircleConn then Comp.CircleConn:Disconnect(); Comp.CircleConn = nil end end
+
+local function ToggleInfJump() State.InfJump = not State.InfJump; if State.InfJump then Comp.JumpConn = RunService.Heartbeat:Connect(function() if not State.InfJump or not hum or not hum.Parent then return end; local s = hum:GetState(); if s == Enum.HumanoidStateType.Freefall or s == Enum.HumanoidStateType.Jumping then hum.Jump = true end end) else if Comp.JumpConn then Comp.JumpConn:Disconnect(); Comp.JumpConn = nil end end end
+local function ToggleNoClip() State.NoClip = not State.NoClip; if State.NoClip then for _, p in pairs(character:GetDescendants()) do if p:IsA("BasePart") then p.CanCollide = false end end; Comp.NoClipConn = character.DescendantAdded:Connect(function(p) if p:IsA("BasePart") and State.NoClip then p.CanCollide = false end end) else for _, p in pairs(character:GetDescendants()) do if p:IsA("BasePart") then p.CanCollide = true end end; if Comp.NoClipConn then Comp.NoClipConn:Disconnect(); Comp.NoClipConn = nil end end end
+local function CycleSpeed() local speeds = {1,2,4,8,16}; local idx = 1; for i,v in ipairs(speeds) do if v == State.Speed then idx = i; break end end; idx = idx % #speeds + 1; State.Speed = speeds[idx]; hum.WalkSpeed = 16 * State.Speed end
+local function StopAll() if State.Flying then StopFly() end; if State.Spinning then StopSpin() end; if State.Circling then StopCircle() end; if State.InfJump then ToggleInfJump() end; if State.NoClip then ToggleNoClip() end; if State.Aimbot then ToggleAimbot() end; if State.Hitbox then ToggleHitbox() end; ClearTroll(); if State.Speed ~= 1 then State.Speed = 1; hum.WalkSpeed = 16 end; if State.ESPBones then ToggleBoneESP() end end
+local function TeleportToPlayer(tp) if not tp or not root then return false end; local tc = tp.Character; if tc and tc:FindFirstChild("HumanoidRootPart") then root.CFrame = tc.HumanoidRootPart.CFrame + Vector3.new(0,3,0); return true end; return false end
+local function GetTarget() return Comp.SelTarget end
+
+local function TrollHandsUp(target) if not target then return end; local ch = target.Character; if not ch then return end; local hum = ch:FindFirstChild("Humanoid"); if not hum then return end; hum.PlatformStand = true; task.wait(0.1); local torso = ch:FindFirstChild("Torso") or ch:FindFirstChild("UpperTorso"); if torso then local rs = torso:FindFirstChild("Right Shoulder") or torso:FindFirstChild("RightUpperArm"); local ls = torso:FindFirstChild("Left Shoulder") or torso:FindFirstChild("LeftUpperArm"); if rs then rs.CurrentAngle = math.rad(180) end; if ls then ls.CurrentAngle = math.rad(180) end end end
+local function TrollSit(target) if not target then return end; local ch = target.Character; if not ch then return end; local hum = ch:FindFirstChild("Humanoid"); if not hum then return end; hum.Sit = true end
+local function TrollFreeze(target) if not target then return end; local ch = target.Character; if not ch then return end; local hrp = ch:FindFirstChild("HumanoidRootPart"); if not hrp then return end; for _, o in pairs(Comp.TrollObjs) do if o and o.Parent then o:Destroy() end end; Comp.TrollObjs = {}; local bv = Instance.new("BodyVelocity"); bv.MaxForce = Vector3.new(1,1,1)*999999; bv.Velocity = Vector3.zero; bv.Parent = hrp; local bg = Instance.new("BodyGyro"); bg.MaxTorque = Vector3.new(1,1,1)*999999; bg.CFrame = hrp.CFrame; bg.Parent = hrp; table.insert(Comp.TrollObjs, bv); table.insert(Comp.TrollObjs, bg) end
+local function TrollFling(target) if not target then return end; local ch = target.Character; if not ch then return end; local hrp = ch:FindFirstChild("HumanoidRootPart"); if not hrp then return end; local bv = Instance.new("BodyVelocity"); bv.MaxForce = Vector3.new(1,1,1)*999999; bv.Velocity = Vector3.new(math.random(-300,300), 800, math.random(-300,300)); bv.Parent = hrp; table.insert(Comp.TrollObjs, bv); task.wait(1); if bv and bv.Parent then bv:Destroy() end end
+local function TrollSpin(target) if not target then return end; local ch = target.Character; if not ch then return end; local hrp = ch:FindFirstChild("HumanoidRootPart"); if not hrp then return end; local bg = Instance.new("BodyGyro"); bg.MaxTorque = Vector3.new(1,1,1)*999999; bg.CFrame = hrp.CFrame; bg.Parent = hrp; table.insert(Comp.TrollObjs, bg); task.spawn(function() while bg and bg.Parent do bg.CFrame = bg.CFrame * CFrame.Angles(0, math.rad(20), 0); task.wait() end end) end
+local function TrollFlip(target) if not target then return end; local ch = target.Character; if not ch then return end; local hrp = ch:FindFirstChild("HumanoidRootPart"); if not hrp then return end; local bg = Instance.new("BodyGyro"); bg.MaxTorque = Vector3.new(1,1,1)*999999; bg.CFrame = hrp.CFrame * CFrame.Angles(math.rad(180), 0, 0); bg.Parent = hrp; table.insert(Comp.TrollObjs, bg) end
+local function ClearTroll() for _, o in pairs(Comp.TrollObjs) do if o and o.Parent then o:Destroy() end end; Comp.TrollObjs = {}; local t = GetTarget(); if not t then return end; local ch = t.Character; if not ch then return end; local hum = ch:FindFirstChild("Humanoid"); if hum then hum.PlatformStand = false; hum.Sit = false end end
+
+local function GetClosestPlayer() local cl, sd = nil, math.huge; local Camera = workspace.CurrentCamera; for _, pl in pairs(Players:GetPlayers()) do if pl == player then continue end; local tc = pl.Character; if not tc then continue end; local hd = tc:FindFirstChild("Head"); if not hd then continue end; if State.AimbotVisible then local _, os = Camera:WorldToViewportPoint(hd.Position); if not os then continue end; local rp = RaycastParams.new(); rp.FilterDescendantsInstances = {character}; rp.FilterType = Enum.RaycastFilterType.Blacklist; local ry = workspace:Raycast(Camera.CFrame.Position, (hd.Position - Camera.CFrame.Position).Unit * 500, rp); if ry then local hc = ry.Instance:FindFirstAncestorOfClass("Model"); if hc ~= pl.Character then continue end end end; local sp, os = Camera:WorldToViewportPoint(hd.Position); if os then local sc = Vector2.new(Camera.ViewportSize.X/2, Camera.ViewportSize.Y/2); local d = (Vector2.new(sp.X, sp.Y) - sc).Magnitude; if d < sd then sd = d; cl = pl end end end; return cl end
+local function ToggleAimbot() State.Aimbot = not State.Aimbot; if State.Aimbot then local Camera = workspace.CurrentCamera; Comp.AimbotConn = RunService.Heartbeat:Connect(function() if not State.Aimbot then return end; local t = GetClosestPlayer(); if t and t.Character and t.Character:FindFirstChild("Head") then Camera.CFrame = CFrame.new(Camera.CFrame.Position, t.Character.Head.Position) end end) else if Comp.AimbotConn then Comp.AimbotConn:Disconnect(); Comp.AimbotConn = nil end end end
+local function ExpandHitbox(ch) local pts = {}; for _, p in pairs(ch:GetDescendants()) do if p:IsA("BasePart") and p.Name ~= "HumanoidRootPart" then local os = p.Size; p.Size = os * State.HitboxSize; p.Transparency = 0.7; p.CanCollide = true; table.insert(pts, {part = p, oldSize = os}) end end; return pts end
+local function RestoreHitbox(pts) for _, d in pairs(pts) do if d.part and d.part.Parent then d.part.Size = d.oldSize end end end
+local function ToggleHitbox() State.Hitbox = not State.Hitbox; if State.Hitbox then for _, pl in pairs(Players:GetPlayers()) do if pl ~= player and pl.Character then Comp.HitboxParts[pl] = ExpandHitbox(pl.Character) end end; Comp.HitboxConn = Players.PlayerAdded:Connect(function(pl) pl.CharacterAdded:Connect(function(ch) task.wait(0.5); if State.Hitbox then Comp.HitboxParts[pl] = ExpandHitbox(ch) end end) end) else for _, pts in pairs(Comp.HitboxParts) do RestoreHitbox(pts) end; Comp.HitboxParts = {}; if Comp.HitboxConn then Comp.HitboxConn:Disconnect(); Comp.HitboxConn = nil end end end
+
+-- ==================== 骨骼透视 ====================
+local R15_BONES = {
+    {"Head", "UpperTorso"}, {"UpperTorso", "LowerTorso"},
+    {"UpperTorso", "LeftUpperArm"}, {"LeftUpperArm", "LeftLowerArm"}, {"LeftLowerArm", "LeftHand"},
+    {"UpperTorso", "RightUpperArm"}, {"RightUpperArm", "RightLowerArm"}, {"RightLowerArm", "RightHand"},
+    {"LowerTorso", "LeftUpperLeg"}, {"LeftUpperLeg", "LeftLowerLeg"}, {"LeftLowerLeg", "LeftFoot"},
+    {"LowerTorso", "RightUpperLeg"}, {"RightUpperLeg", "RightLowerLeg"}, {"RightLowerLeg", "RightFoot"},
+}
+
+local R6_BONES = {
+    {"Head", "Torso"}, {"Torso", "Left Arm"}, {"Torso", "Right Arm"},
+    {"Torso", "Left Leg"}, {"Torso", "Right Leg"},
+}
+
+local function CreateBoneESP(pl)
+    if pl == player then return end
+    local boneLines = {}
+    for i = 1, 14 do
+        local line = Drawing.new("Line")
+        line.Thickness = 2
+        line.Transparency = 0.4
+        line.Visible = false
+        line.ZIndex = 1
+        line.Color = Color3.fromRGB(255, 255, 255)
+        boneLines[i] = line
+    end
+    Comp.BoneData[pl] = { BoneLines = boneLines }
 end
 
-local function StopCircling()
-    Circling = false
-    CircleTarget = nil
-    if CircleConnection then
-        CircleConnection:Disconnect()
-        CircleConnection = nil
+local function UpdateBones()
+    if not State.ESPBones then
+        for pl, data in pairs(Comp.BoneData) do
+            for _, l in ipairs(data.BoneLines) do l.Visible = false end
+        end
+        return
+    end
+    
+    local Camera = workspace.CurrentCamera
+    if not Camera then return end
+    
+    for pl, data in pairs(Comp.BoneData) do
+        if not pl or not pl.Character then
+            for _, l in ipairs(data.BoneLines) do l.Visible = false end
+            continue
+        end
+        
+        local char = pl.Character
+        local hum = char:FindFirstChild("Humanoid")
+        if not hum or hum.Health <= 0 then
+            for _, l in ipairs(data.BoneLines) do l.Visible = false end
+            continue
+        end
+        
+        local bones = {}
+        local boneNames = {"Head", "UpperTorso", "LowerTorso", "LeftUpperArm", "LeftLowerArm", "LeftHand",
+            "RightUpperArm", "RightLowerArm", "RightHand", "LeftUpperLeg", "LeftLowerLeg", "LeftFoot",
+            "RightUpperLeg", "RightLowerLeg", "RightFoot"}
+        
+        for _, name in ipairs(boneNames) do
+            local part = char:FindFirstChild(name)
+            if part then bones[name] = part.Position end
+        end
+        
+        local connections = (hum.RigType == Enum.HumanoidRigType.R15) and R15_BONES or R6_BONES
+        local totalConnections = #connections
+        
+        for i, conn in ipairs(connections) do
+            local p1 = bones[conn[1]]
+            local p2 = bones[conn[2]]
+            
+            if p1 and p2 then
+                local s1, v1 = Camera:WorldToViewportPoint(p1)
+                local s2, v2 = Camera:WorldToViewportPoint(p2)
+                
+                if v1 and v2 then
+                    data.BoneLines[i].From = Vector2.new(s1.X, s1.Y)
+                    data.BoneLines[i].To = Vector2.new(s2.X, s2.Y)
+                    data.BoneLines[i].Visible = true
+                else
+                    data.BoneLines[i].Visible = false
+                end
+            else
+                data.BoneLines[i].Visible = false
+            end
+        end
+        
+        for i = totalConnections + 1, #data.BoneLines do
+            data.BoneLines[i].Visible = false
+        end
     end
 end
 
--- ==================== 3D VR风格面板(正面朝向 不倾斜) ====================
-local function AddBtn(parent, text, callback, isTarget)
+local function ToggleBoneESP()
+    State.ESPBones = not State.ESPBones
+    if State.ESPBones then
+        for _, pl in pairs(Players:GetPlayers()) do
+            if pl ~= player and not Comp.BoneData[pl] then
+                CreateBoneESP(pl)
+            end
+        end
+    else
+        for pl, data in pairs(Comp.BoneData) do
+            for _, l in ipairs(data.BoneLines) do l.Visible = false end
+        end
+    end
+end
+
+-- ==================== ESP (原有) ====================
+local ESPDrawings = {}
+local function CreateESP(pl) local d = {}; d.Box = Drawing.new("Square"); d.Box.Visible = false; d.Box.Color = Color3.fromRGB(255,255,255); d.Box.Thickness = 1.5; d.Box.Filled = false; d.Box.Transparency = 0.7; d.Name = Drawing.new("Text"); d.Name.Visible = false; d.Name.Color = Color3.fromRGB(255,255,255); d.Name.Size = 13; d.Name.Center = true; d.Name.Outline = true; d.Name.Font = 3; d.HBg = Drawing.new("Square"); d.HBg.Visible = false; d.HBg.Color = Color3.fromRGB(30,30,30); d.HBg.Thickness = 1; d.HBg.Filled = true; d.HBar = Drawing.new("Square"); d.HBar.Visible = false; d.HBar.Color = Color3.fromRGB(0,255,0); d.HBar.Thickness = 1; d.HBar.Filled = true; d.Dist = Drawing.new("Text"); d.Dist.Visible = false; d.Dist.Color = Color3.fromRGB(255,255,255); d.Dist.Size = 12; d.Dist.Center = true; d.Dist.Outline = true; d.Dist.Font = 3; d.Tracer = Drawing.new("Line"); d.Tracer.Visible = false; d.Tracer.Color = Color3.fromRGB(255,255,255); d.Tracer.Thickness = 1; d.Tracer.Transparency = 0.5; ESPDrawings[pl] = d end
+local function UpdateESP() local Camera = workspace.CurrentCamera; for pl, d in pairs(ESPDrawings) do if not pl or not pl.Parent then for _, v in pairs(d) do v:Remove() end; ESPDrawings[pl] = nil; continue end; local ch = pl.Character; if not ch or not ch:FindFirstChild("HumanoidRootPart") or not ch:FindFirstChild("Humanoid") then for _, v in pairs(d) do v.Visible = false end; continue end; if not root then continue end; local tr = ch.HumanoidRootPart; local th = ch.Humanoid; local pos, os = Camera:WorldToViewportPoint(tr.Position); if not os then for _, v in pairs(d) do v.Visible = false end; continue end; local dist = (root.Position - tr.Position).Magnitude; local scale = math.clamp(1/(dist*0.05),0.5,2); local bs = Vector2.new(40*scale, 60*scale); local bp = Vector2.new(pos.X-bs.X/2, pos.Y-bs.Y/2); if State.ESPBox then d.Box.Visible = true; d.Box.Size = bs; d.Box.Position = bp; d.Box.Color = (pl.TeamColor and pl.TeamColor.Color) or Color3.fromRGB(255,255,255) else d.Box.Visible = false end; if State.ESPName then d.Name.Visible = true; d.Name.Position = Vector2.new(pos.X, bp.Y-18); d.Name.Text = pl.Name else d.Name.Visible = false end; if State.ESPHealth then local h = th.Health; local mh = th.MaxHealth; local hp = math.clamp(h/mh,0,1); d.HBg.Visible = true; d.HBg.Size = Vector2.new(3, bs.Y); d.HBg.Position = Vector2.new(bp.X-6, bp.Y); d.HBar.Visible = true; d.HBar.Size = Vector2.new(3, bs.Y*hp); d.HBar.Position = Vector2.new(bp.X-6, bp.Y+bs.Y*(1-hp)); d.HBar.Color = hp>0.6 and Color3.fromRGB(0,255,0) or (hp>0.3 and Color3.fromRGB(255,255,0) or Color3.fromRGB(255,0,0)) else d.HBg.Visible = false; d.HBar.Visible = false end; if State.ESPDistance then d.Dist.Visible = true; d.Dist.Position = Vector2.new(pos.X, bp.Y+bs.Y+4); d.Dist.Text = math.floor(dist).."m" else d.Dist.Visible = false end; if State.ESPTracers then d.Tracer.Visible = true; d.Tracer.From = Vector2.new(Camera.ViewportSize.X/2, Camera.ViewportSize.Y); d.Tracer.To = Vector2.new(pos.X, bp.Y+bs.Y); d.Tracer.Color = Color3.fromRGB(255,255,255) else d.Tracer.Visible = false end end end
+RunService.RenderStepped:Connect(function() if State.ESP then UpdateESP() end; UpdateBones() end)
+local function ToggleESP() State.ESP = not State.ESP; if State.ESP then for _, pl in pairs(Players:GetPlayers()) do if pl ~= player then CreateESP(pl) end end; local pa = Players.PlayerAdded:Connect(function(pl) if pl ~= player then task.wait(1); CreateESP(pl) end end); table.insert(Comp.ESPConns, pa); local pr = Players.PlayerRemoving:Connect(function(pl) if ESPDrawings[pl] then for _, v in pairs(ESPDrawings[pl]) do v:Remove() end; ESPDrawings[pl] = nil end end); table.insert(Comp.ESPConns, pr) else for _, d in pairs(ESPDrawings) do for _, v in pairs(d) do v:Remove() end end; ESPDrawings = {}; for _, c in pairs(Comp.ESPConns) do c:Disconnect() end; Comp.ESPConns = {} end end
+
+-- ==================== 3D面板创建函数 ====================
+local rotateAngle = 0
+
+local function AddBtn(parent, text, callback)
     local btn = Instance.new("TextButton")
-    btn.Size = UDim2.new(1, -10, 0, 36)
+    btn.Size = UDim2.new(1, -10, 0, 32)
     btn.Position = UDim2.new(0, 5, 0, 0)
-    btn.BackgroundColor3 = isTarget and Color3.fromRGB(40, 160, 60) or Color3.fromRGB(30, 40, 60)
-    btn.BackgroundTransparency = 0.4
+    btn.BackgroundColor3 = Color3.fromRGB(30, 45, 70)
+    btn.BackgroundTransparency = 0.3
     btn.Text = text
-    btn.TextColor3 = Color3.fromRGB(200, 220, 255)
-    btn.TextSize = 13
+    btn.TextColor3 = Color3.fromRGB(220, 230, 255)
+    btn.TextSize = 12
     btn.Font = Enum.Font.GothamMedium
     btn.BorderSizePixel = 0
     btn.Parent = parent
-    Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 8)
-    local st = Instance.new("UIStroke")
-    st.Color = Color3.fromRGB(60, 120, 255)
-    st.Thickness = 1
-    st.Transparency = 0.5
-    st.Parent = btn
-    
-    btn.MouseButton1Click:Connect(function()
-        callback()
-        btn.BackgroundColor3 = Color3.fromRGB(30, 200, 80)
-        task.wait(0.2)
-        btn.BackgroundColor3 = isTarget and Color3.fromRGB(40, 160, 60) or Color3.fromRGB(30, 40, 60)
-    end)
+    Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 10)
+    btn.MouseButton1Click:Connect(function() btn.BackgroundColor3 = Color3.fromRGB(30, 200, 80); task.wait(0.15); btn.BackgroundColor3 = Color3.fromRGB(30, 45, 70); callback() end)
     return btn
 end
 
 local function AddToggle(parent, text, default, callback)
     local container = Instance.new("Frame")
-    container.Size = UDim2.new(1, -10, 0, 36)
+    container.Size = UDim2.new(1, -10, 0, 32)
     container.Position = UDim2.new(0, 5, 0, 0)
-    container.BackgroundColor3 = Color3.fromRGB(30, 40, 60)
-    container.BackgroundTransparency = 0.4
+    container.BackgroundColor3 = Color3.fromRGB(30, 45, 70)
+    container.BackgroundTransparency = 0.3
     container.BorderSizePixel = 0
     container.Parent = parent
-    Instance.new("UICorner", container).CornerRadius = UDim.new(0, 8)
-    local st = Instance.new("UIStroke")
-    st.Color = Color3.fromRGB(60, 120, 255)
-    st.Thickness = 1
-    st.Transparency = 0.5
-    st.Parent = container
+    Instance.new("UICorner", container).CornerRadius = UDim.new(0, 10)
 
     local label = Instance.new("TextLabel")
-    label.Size = UDim2.new(1, -55, 1, 0)
-    label.Position = UDim2.new(0, 8, 0, 0)
-    label.BackgroundTransparency = 1
-    label.Text = text
-    label.TextColor3 = Color3.fromRGB(200, 220, 255)
-    label.TextSize = 13
-    label.Font = Enum.Font.GothamMedium
-    label.TextXAlignment = Enum.TextXAlignment.Left
-    label.Parent = container
+    label.Size = UDim2.new(1, -55, 1, 0); label.Position = UDim2.new(0, 8, 0, 0); label.BackgroundTransparency = 1
+    label.Text = text; label.TextColor3 = Color3.fromRGB(220, 230, 255); label.TextSize = 12; label.Font = Enum.Font.GothamMedium
+    label.TextXAlignment = Enum.TextXAlignment.Left; label.Parent = container
 
     local tb = Instance.new("Frame")
-    tb.Size = UDim2.new(0, 44, 0, 24)
-    tb.Position = UDim2.new(1, -52, 0.5, 0)
-    tb.AnchorPoint = Vector2.new(0, 0.5)
+    tb.Size = UDim2.new(0, 40, 0, 20); tb.Position = UDim2.new(1, -48, 0.5, 0); tb.AnchorPoint = Vector2.new(0, 0.5)
     tb.BackgroundColor3 = default and Color3.fromRGB(50, 200, 80) or Color3.fromRGB(100, 100, 120)
-    tb.BorderSizePixel = 0
-    tb.Parent = container
+    tb.BorderSizePixel = 0; tb.Parent = container
     Instance.new("UICorner", tb).CornerRadius = UDim.new(1, 0)
 
     local circle = Instance.new("Frame")
-    circle.Size = UDim2.new(0, 18, 0, 18)
-    circle.Position = default and UDim2.new(1, -20, 0.5, 0) or UDim2.new(0, 3, 0.5, 0)
-    circle.AnchorPoint = Vector2.new(0, 0.5)
-    circle.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
-    circle.BorderSizePixel = 0
-    circle.Parent = tb
+    circle.Size = UDim2.new(0, 14, 0, 14)
+    circle.Position = default and UDim2.new(1, -16, 0.5, 0) or UDim2.new(0, 3, 0.5, 0)
+    circle.AnchorPoint = Vector2.new(0, 0.5); circle.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+    circle.BorderSizePixel = 0; circle.Parent = tb
     Instance.new("UICorner", circle).CornerRadius = UDim.new(1, 0)
 
     local state = default
     local click = Instance.new("TextButton")
-    click.Size = UDim2.new(1, 0, 1, 0)
-    click.BackgroundTransparency = 1
-    click.Text = ""
-    click.Parent = container
+    click.Size = UDim2.new(1, 0, 1, 0); click.BackgroundTransparency = 1; click.Text = ""; click.Parent = container
     click.MouseButton1Click:Connect(function()
         state = not state
         TweenService:Create(tb, TweenInfo.new(0.2), {BackgroundColor3 = state and Color3.fromRGB(50, 200, 80) or Color3.fromRGB(100, 100, 120)}):Play()
-        TweenService:Create(circle, TweenInfo.new(0.2), {Position = state and UDim2.new(1, -20, 0.5, 0) or UDim2.new(0, 3, 0.5, 0)}):Play()
+        TweenService:Create(circle, TweenInfo.new(0.2), {Position = state and UDim2.new(1, -16, 0.5, 0) or UDim2.new(0, 3, 0.5, 0)}):Play()
         callback(state)
     end)
 end
 
-local function CreatePanel(side)
+local function createPanel(side)
     local p = Instance.new("Part")
-    p.Anchored = true
-    p.CanCollide = false
-    p.CastShadow = false
-    p.Size = Vector3.new(5, 6.5, 0.06)
-    p.Transparency = 1
-    p.Parent = workspace
+    p.Anchored = true; p.CanCollide = false; p.CastShadow = false
+    p.Size = Vector3.new(4, 6, 0.08); p.Transparency = 1; p.Parent = workspace
 
-    -- 正面
-    local guiFront = Instance.new("SurfaceGui")
-    guiFront.Face = Enum.NormalId.Front
-    guiFront.AlwaysOnTop = true
-    guiFront.LightInfluence = 0
-    guiFront.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
-    guiFront.PixelsPerStud = 100
-    guiFront.CanvasSize = Vector2.new(500, 650)
-    guiFront.Parent = p
+    local function addFace(face)
+        local gui = Instance.new("SurfaceGui")
+        gui.Face = face; gui.AlwaysOnTop = false; gui.LightInfluence = 0
+        gui.CanvasSize = Vector2.new(400, 600); gui.Parent = p
 
-    local frameFront = Instance.new("Frame")
-    frameFront.Size = UDim2.fromScale(1, 1)
-    frameFront.BackgroundColor3 = Color3.fromRGB(15, 15, 25)
-    frameFront.BackgroundTransparency = 0.25
-    frameFront.BorderSizePixel = 0
-    frameFront.Parent = guiFront
-    Instance.new("UICorner", frameFront).CornerRadius = UDim.new(0, 12)
-    local ms1 = Instance.new("UIStroke")
-    ms1.Color = Color3.fromRGB(50, 100, 255)
-    ms1.Thickness = 1.5
-    ms1.Transparency = 0.3
-    ms1.Parent = frameFront
+        local frame = Instance.new("Frame")
+        frame.Size = UDim2.fromScale(1, 1)
+        frame.BackgroundColor3 = Color3.fromRGB(15, 15, 25)
+        frame.BorderSizePixel = 0; frame.Parent = gui
+        Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 35)
 
-    -- 背面
-    local guiBack = Instance.new("SurfaceGui")
-    guiBack.Face = Enum.NormalId.Back
-    guiBack.AlwaysOnTop = true
-    guiBack.LightInfluence = 0
-    guiBack.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
-    guiBack.PixelsPerStud = 100
-    guiBack.CanvasSize = Vector2.new(500, 650)
-    guiBack.Parent = p
-
-    local frameBack = Instance.new("Frame")
-    frameBack.Size = UDim2.fromScale(1, 1)
-    frameBack.BackgroundColor3 = Color3.fromRGB(15, 15, 25)
-    frameBack.BackgroundTransparency = 0.25
-    frameBack.BorderSizePixel = 0
-    frameBack.Parent = guiBack
-    Instance.new("UICorner", frameBack).CornerRadius = UDim.new(0, 12)
-    local ms2 = Instance.new("UIStroke")
-    ms2.Color = Color3.fromRGB(50, 100, 255)
-    ms2.Thickness = 1.5
-    ms2.Transparency = 0.3
-    ms2.Parent = frameBack
-
-    -- 填充内容到两面
-    for _, frame in ipairs({frameFront, frameBack}) do
-        -- 标题栏
+        -- 标题
         local topBar = Instance.new("Frame")
-        topBar.Size = UDim2.new(1, 0, 0, 32)
-        topBar.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
-        topBar.BackgroundTransparency = 0.9
-        topBar.BorderSizePixel = 0
-        topBar.Parent = frame
+        topBar.Size = UDim2.new(1, 0, 0, 36)
+        topBar.BackgroundColor3 = Color3.fromRGB(255, 255, 255); topBar.BackgroundTransparency = 0.92
+        topBar.BorderSizePixel = 0; topBar.Parent = frame
 
         local title = Instance.new("TextLabel")
-        title.Size = UDim2.new(1, -16, 1, 0)
-        title.Position = UDim2.new(0, 8, 0, 0)
-        title.BackgroundTransparency = 1
-        title.Text = (side == "left") and " 玩家列表" or " 绕圈控制"
-        title.TextColor3 = Color3.fromRGB(80, 150, 255)
-        title.TextSize = 14
-        title.Font = Enum.Font.GothamBold
-        title.TextXAlignment = Enum.TextXAlignment.Left
-        title.Parent = topBar
+        title.Size = UDim2.new(1, -20, 1, 0); title.Position = UDim2.new(0, 10, 0, 0); title.BackgroundTransparency = 1
+        title.Text = (side == "left") and " 玩家列表" or " 功能控制"
+        title.TextColor3 = Color3.fromRGB(200, 220, 255); title.TextSize = 14; title.Font = Enum.Font.GothamBold
+        title.TextXAlignment = Enum.TextXAlignment.Left; title.Parent = topBar
 
-        -- 分隔线
-        local divider = Instance.new("Frame")
-        divider.Size = UDim2.new(1, -16, 0, 1)
-        divider.Position = UDim2.new(0, 8, 0, 32)
-        divider.BackgroundColor3 = Color3.fromRGB(60, 120, 255)
-        divider.BackgroundTransparency = 0.5
-        divider.BorderSizePixel = 0
-        divider.Parent = frame
-
-        -- 内容区
-        local content = Instance.new("ScrollingFrame")
-        content.Size = UDim2.new(1, -12, 1, -40)
-        content.Position = UDim2.new(0, 6, 0, 36)
-        content.BackgroundTransparency = 1
-        content.BorderSizePixel = 0
-        content.ScrollBarThickness = 3
-        content.ScrollBarImageColor3 = Color3.fromRGB(50, 100, 255)
-        content.ScrollBarImageTransparency = 0.4
-        content.CanvasSize = UDim2.new(0, 0, 0, 600)
-        content.ScrollingDirection = Enum.ScrollingDirection.Y
-        content.Parent = frame
+        -- 滚动内容区
+        local sf = Instance.new("ScrollingFrame")
+        sf.Size = UDim2.new(1, 0, 1, -100); sf.Position = UDim2.new(0, 0, 0, 40)
+        sf.BackgroundTransparency = 1; sf.BorderSizePixel = 0
+        sf.ScrollBarThickness = 3; sf.ScrollBarImageColor3 = Color3.fromRGB(60, 120, 255)
+        sf.ScrollBarImageTransparency = 0.5; sf.CanvasSize = UDim2.new(0, 0, 0, 800)
+        sf.ScrollingDirection = Enum.ScrollingDirection.Y; sf.Parent = frame
 
         local list = Instance.new("UIListLayout")
-        list.SortOrder = Enum.SortOrder.LayoutOrder
-        list.Padding = UDim.new(0, 5)
-        list.Parent = content
+        list.SortOrder = Enum.SortOrder.LayoutOrder; list.Padding = UDim.new(0, 4); list.Parent = sf
         list:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
-            content.CanvasSize = UDim2.new(0, 0, 0, list.AbsoluteContentSize.Y + 10)
+            sf.CanvasSize = UDim2.new(0, 0, 0, list.AbsoluteContentSize.Y + 10)
         end)
 
-        -- 填充内容
+        -- 内容
         if side == "left" then
             local function refresh()
-                for _, c in ipairs(content:GetChildren()) do
-                    if c:IsA("TextButton") or c:IsA("Frame") then c:Destroy() end
-                end
+                for _, c in ipairs(sf:GetChildren()) do if c:IsA("TextButton") or c:IsA("Frame") then c:Destroy() end end
                 for _, pl in ipairs(Players:GetPlayers()) do
-                    if pl ~= LocalPlayer then
-                        local isTarget = (SelectedTarget == pl)
-                        local btnText = (isTarget and " " or " ") .. pl.Name
-                        AddBtn(content, btnText, function()
-                            SelectedTarget = pl
-                            refresh()
-                        end, isTarget)
+                    if pl ~= player then
+                        AddBtn(sf, " " .. pl.Name, function() TeleportToPlayer(pl) end)
                     end
                 end
             end
@@ -281,181 +307,198 @@ local function CreatePanel(side)
             Players.PlayerAdded:Connect(refresh)
             Players.PlayerRemoving:Connect(refresh)
         elseif side == "right" then
-            -- 状态标签
-            local statusLabel = Instance.new("TextLabel")
-            statusLabel.Size = UDim2.new(1, 0, 0, 18)
-            statusLabel.BackgroundTransparency = 1
-            statusLabel.Text = " 状态: 空闲"
-            statusLabel.TextColor3 = Color3.fromRGB(150, 180, 220)
-            statusLabel.TextSize = 12
-            statusLabel.Font = Enum.Font.GothamMedium
-            statusLabel.TextXAlignment = Enum.TextXAlignment.Left
-            statusLabel.Parent = content
-            statusLabel.Name = "StatusLabel"
+            -- ESP
+            local espLbl = Instance.new("TextLabel")
+            espLbl.Size = UDim2.new(1, 0, 0, 18); espLbl.BackgroundTransparency = 1
+            espLbl.Text = "——  ESP ——"; espLbl.TextColor3 = Color3.fromRGB(150, 180, 220)
+            espLbl.TextSize = 11; espLbl.Font = Enum.Font.GothamBold; espLbl.TextXAlignment = Enum.TextXAlignment.Left
+            espLbl.Parent = sf
 
-            -- 目标标签
-            local targetLabel = Instance.new("TextLabel")
-            targetLabel.Size = UDim2.new(1, 0, 0, 18)
-            targetLabel.BackgroundTransparency = 1
-            targetLabel.Text = " 目标: " .. (SelectedTarget and SelectedTarget.Name or "未选择")
-            targetLabel.TextColor3 = Color3.fromRGB(150, 180, 220)
-            targetLabel.TextSize = 12
-            targetLabel.Font = Enum.Font.GothamMedium
-            targetLabel.TextXAlignment = Enum.TextXAlignment.Left
-            targetLabel.Parent = content
-            targetLabel.Name = "TargetLabel"
+            AddToggle(sf, "ESP总开关", false, function(v) ToggleESP() end)
+            AddToggle(sf, "方框", false, function(v) State.ESPBox = v end)
+            AddToggle(sf, "名字", false, function(v) State.ESPName = v end)
+            AddToggle(sf, "血量", false, function(v) State.ESPHealth = v end)
+            AddToggle(sf, "距离", false, function(v) State.ESPDistance = v end)
+            AddToggle(sf, "射线", false, function(v) State.ESPTracers = v end)
+            AddToggle(sf, "🦴 骨骼透视", false, function(v) ToggleBoneESP() end)
 
-            -- 绕圈开关
-            AddToggle(content, " 绕圈开关", false, function(v)
-                if v then
-                    if SelectedTarget then
-                        StartCircling(SelectedTarget)
-                    end
-                else
-                    StopCircling()
-                end
-            end)
+            -- 功能
+            local funcLbl = Instance.new("TextLabel")
+            funcLbl.Size = UDim2.new(1, 0, 0, 18); funcLbl.BackgroundTransparency = 1
+            funcLbl.Text = "——  功能 ——"; funcLbl.TextColor3 = Color3.fromRGB(150, 180, 220)
+            funcLbl.TextSize = 11; funcLbl.Font = Enum.Font.GothamBold; funcLbl.TextXAlignment = Enum.TextXAlignment.Left
+            funcLbl.Parent = sf
 
-            -- 速度
-            local speedLabel = Instance.new("TextLabel")
-            speedLabel.Size = UDim2.new(1, 0, 0, 18)
-            speedLabel.BackgroundTransparency = 1
-            speedLabel.Text = " 速度: " .. CircleSpeed .. "x"
-            speedLabel.TextColor3 = Color3.fromRGB(150, 180, 220)
-            speedLabel.TextSize = 12
-            speedLabel.Font = Enum.Font.GothamMedium
-            speedLabel.TextXAlignment = Enum.TextXAlignment.Left
-            speedLabel.Parent = content
-            speedLabel.Name = "SpeedLabel"
+            AddToggle(sf, " 飞行", false, function(v) if v then StartFly() else StopFly() end end)
+            AddToggle(sf, " 自转", false, function(v) if v then StartSpin() else StopSpin() end end)
+            AddToggle(sf, " 无限跳", false, function(v) ToggleInfJump() end)
+            AddToggle(sf, " 穿墙", false, function(v) ToggleNoClip() end)
+            AddBtn(sf, " 加速 (" .. State.Speed .. "x)", function() CycleSpeed() end)
 
-            -- 速度调节按钮
-            AddBtn(content, " 加速", function()
-                CircleSpeed = math.min(CircleSpeed + 1, 10)
-                for _, c in ipairs(content:GetChildren()) do
-                    if c.Name == "SpeedLabel" then
-                        c.Text = " 速度: " .. CircleSpeed .. "x"
-                    end
-                end
-            end)
+            -- 娱乐
+            local trollLbl = Instance.new("TextLabel")
+            trollLbl.Size = UDim2.new(1, 0, 0, 18); trollLbl.BackgroundTransparency = 1
+            trollLbl.Text = "——  娱乐 ——"; trollLbl.TextColor3 = Color3.fromRGB(150, 180, 220)
+            trollLbl.TextSize = 11; trollLbl.Font = Enum.Font.GothamBold; trollLbl.TextXAlignment = Enum.TextXAlignment.Left
+            trollLbl.Parent = sf
 
-            AddBtn(content, " 减速", function()
-                CircleSpeed = math.max(CircleSpeed - 1, 1)
-                for _, c in ipairs(content:GetChildren()) do
-                    if c.Name == "SpeedLabel" then
-                        c.Text = " 速度: " .. CircleSpeed .. "x"
-                    end
-                end
-            end)
+            AddBtn(sf, " 绕圈", function() if State.Circling then StopCircle() elseif GetTarget() then StartCircle(GetTarget()) end end)
+            AddBtn(sf, " 举手", function() TrollHandsUp(GetTarget()) end)
+            AddBtn(sf, " 摔倒", function() TrollSit(GetTarget()) end)
+            AddBtn(sf, " 冻结", function() TrollFreeze(GetTarget()) end)
+            AddBtn(sf, " 弹飞", function() TrollFling(GetTarget()) end)
+            AddBtn(sf, " 转圈", function() TrollSpin(GetTarget()) end)
+            AddBtn(sf, " 倒立", function() TrollFlip(GetTarget()) end)
+            AddBtn(sf, " 恢复", function() ClearTroll() end)
 
-            -- 刷新按钮
-            AddBtn(content, "刷新列表", function() end)
+            -- 战斗
+            local combatLbl = Instance.new("TextLabel")
+            combatLbl.Size = UDim2.new(1, 0, 0, 18); combatLbl.BackgroundTransparency = 1
+            combatLbl.Text = "——  战斗 ——"; combatLbl.TextColor3 = Color3.fromRGB(150, 180, 220)
+            combatLbl.TextSize = 11; combatLbl.Font = Enum.Font.GothamBold; combatLbl.TextXAlignment = Enum.TextXAlignment.Left
+            combatLbl.Parent = sf
 
-            -- 定时更新状态
-            task.spawn(function()
-                while true do
-                    task.wait(0.3)
-                    pcall(function()
-                        for _, c in ipairs(content:GetChildren()) do
-                            if c.Name == "StatusLabel" then
-                                c.Text = " 状态: " .. (Circling and "绕圈中 " or "空闲")
-                            end
-                            if c.Name == "TargetLabel" then
-                                c.Text = " 目标: " .. (SelectedTarget and SelectedTarget.Name or "未选择")
-                            end
-                        end
-                    end)
-                end
-            end)
+            AddToggle(sf, " 自瞄", false, function(v) ToggleAimbot() end)
+            AddToggle(sf, " 可视检查（建议开）", false, function(v) State.AimbotVisible = v end)
+            AddToggle(sf, " 范围伤害", false, function(v) ToggleHitbox() end)
+            AddBtn(sf, "🔺 范围+", function() State.HitboxSize = math.min(State.HitboxSize+1, 20); if State.Hitbox then ToggleHitbox(); ToggleHitbox() end end)
+            AddBtn(sf, "🔻 范围-", function() State.HitboxSize = math.max(State.HitboxSize-1, 2); if State.Hitbox then ToggleHitbox(); ToggleHitbox() end end)
+
+            -- 其他
+            local otherLbl = Instance.new("TextLabel")
+            otherLbl.Size = UDim2.new(1, 0, 0, 18); otherLbl.BackgroundTransparency = 1
+            otherLbl.Text = "——  其他 ——"; otherLbl.TextColor3 = Color3.fromRGB(150, 180, 220)
+            otherLbl.TextSize = 11; otherLbl.Font = Enum.Font.GothamBold; otherLbl.TextXAlignment = Enum.TextXAlignment.Left
+            otherLbl.Parent = sf
+
+            AddBtn(sf, "⏹ 停止全部", function() StopAll() end)
+            AddBtn(sf, " QQ群: 1051933529", function() if setclipboard then setclipboard("1051933529") end end)
         end
+
+        -- 收起按钮
+        local btn = Instance.new("TextButton")
+        btn.Size = UDim2.new(0, 130, 0, 40)
+        btn.Position = UDim2.new(0.5, -65, 1, -50)
+        btn.BackgroundColor3 = Color3.fromRGB(0, 120, 255)
+        btn.TextColor3 = Color3.fromRGB(255, 255, 255)
+        btn.Text = "收起"; btn.TextScaled = true
+        btn.Font = Enum.Font.GothamBold; btn.BorderSizePixel = 0; btn.Parent = frame
+        Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 20)
+
+        local open = true
+        btn.MouseButton1Click:Connect(function()
+            open = not open
+            if open then
+                btn.Text = "收起"
+                TweenService:Create(frame, TweenInfo.new(0.45, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {Size = UDim2.fromScale(1, 1)}):Play()
+            else
+                btn.Text = "展开"
+                TweenService:Create(frame, TweenInfo.new(0.45, Enum.EasingStyle.Back, Enum.EasingDirection.In), {Size = UDim2.fromScale(0, 0)}):Play()
+            end
+        end)
     end
+
+    addFace(Enum.NormalId.Front)
+    addFace(Enum.NormalId.Back)
+    addFace(Enum.NormalId.Left)
+    addFace(Enum.NormalId.Right)
 
     return p
 end
 
-local leftPanel = CreatePanel("left")
-local rightPanel = CreatePanel("right")
+local left = createPanel("left")
+local right = createPanel("right")
 
--- ==================== VR风格位置(正面朝向 不倾斜) ====================
-local function UpdatePanelPositions()
-    if not root or not root.Parent then return end
-    
-    -- 固定世界方向 - 面板始终正面朝向
-    local fw = Vector3.new(0, 0, -1)
-    local rv = Vector3.new(1, 0, 0)
-    
-    local leftPos = root.Position + fw * 6 - rv * 3.5 + Vector3.new(0, 0, 0)
-    local rightPos = root.Position + fw * 6 + rv * 3.5 + Vector3.new(0, 0, 0)
-    
-    -- 面板始终面向固定方向(正面朝向玩家视角)
-    leftPanel.CFrame = CFrame.new(leftPos) * CFrame.Angles(0, math.rad(20), 0)
-    rightPanel.CFrame = CFrame.new(rightPos) * CFrame.Angles(0, math.rad(-20), 0)
-end
+-- 面板位置(原始设置)
+local startCF = root.CFrame
+local forward = startCF.LookVector
+local rightVec = startCF.RightVector
 
--- ==================== 滑动条 ====================
-local rotateAngle = 0
+local leftOffset = forward * 5 - rightVec * 2.5 + Vector3.new(0, -1.3, 0)
+local rightOffset = forward * 5 + rightVec * 2.5 + Vector3.new(0, -1.3, 0)
+
+local leftCF = CFrame.lookAt(root.Position + leftOffset, root.Position) * CFrame.Angles(0, math.rad(165), 0)
+local rightCF = CFrame.lookAt(root.Position + rightOffset, root.Position) * CFrame.Angles(0, math.rad(195), 0)
+
+local leftRotation = leftCF - leftCF.Position
+local rightRotation = rightCF - rightCF.Position
+
+-- 滑条(原始代码)
 local sliderPart = Instance.new("Part")
 sliderPart.Anchored = true; sliderPart.CanCollide = false; sliderPart.CastShadow = false
-sliderPart.Transparency = 1; sliderPart.Size = Vector3.new(3.5, 0.35, 0.08)
-sliderPart.Parent = workspace
+sliderPart.Transparency = 1; sliderPart.Size = Vector3.new(3, 0.35, 0.08); sliderPart.Parent = workspace
 
-local sliderGui = Instance.new("SurfaceGui")
-sliderGui.Face = Enum.NormalId.Front; sliderGui.AlwaysOnTop = true; sliderGui.LightInfluence = 0
-sliderGui.CanvasSize = Vector2.new(400, 60); sliderGui.Parent = sliderPart
+local sg = Instance.new("SurfaceGui")
+sg.Face = Enum.NormalId.Front; sg.AlwaysOnTop = false; sg.LightInfluence = 0
+sg.CanvasSize = Vector2.new(400, 80); sg.Parent = sliderPart
 
 local bar = Instance.new("Frame")
-bar.Size = UDim2.fromScale(1, 1)
-bar.BackgroundColor3 = Color3.fromRGB(20, 20, 30)
-bar.BackgroundTransparency = 0.15
-bar.BorderSizePixel = 0
-bar.Parent = sliderGui
-Instance.new("UICorner", bar).CornerRadius = UDim.new(0, 30)
-
-local barStroke = Instance.new("UIStroke")
-barStroke.Color = Color3.fromRGB(60, 120, 255); barStroke.Thickness = 1.5; barStroke.Transparency = 0.4; barStroke.Parent = bar
-
-local angleLabel = Instance.new("TextLabel")
-angleLabel.Size = UDim2.new(1, 0, 1, 0); angleLabel.BackgroundTransparency = 1
-angleLabel.Text = "↔ 拖动旋转 | 0°"; angleLabel.TextColor3 = Color3.fromRGB(180, 200, 255)
-angleLabel.TextSize = 12; angleLabel.Font = Enum.Font.GothamBold; angleLabel.Parent = bar
+bar.Size = UDim2.fromScale(1, 1); bar.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
+bar.BorderSizePixel = 0; bar.Parent = sg
+Instance.new("UICorner", bar).CornerRadius = UDim.new(0, 40)
 
 local knob = Instance.new("TextButton")
 knob.Size = UDim2.new(0, 70, 1, 0); knob.Position = UDim2.new(0.5, -35, 0, 0)
 knob.BackgroundColor3 = Color3.fromRGB(0, 140, 255); knob.Text = "↔"; knob.TextScaled = true
-knob.TextColor3 = Color3.new(1, 1, 1); knob.Active = true; knob.Parent = bar
-Instance.new("UICorner", knob).CornerRadius = UDim.new(0, 30)
+knob.TextColor3 = Color3.new(1, 1, 1); knob.Parent = bar
+Instance.new("UICorner", knob).CornerRadius = UDim.new(0, 40)
 
-local dragging = false; local smx, sa = 0, 0
-knob.MouseButton1Down:Connect(function()
-    dragging = true; smx = UserInputService:GetMouseLocation().X; sa = rotateAngle
-end)
-UserInputService.InputChanged:Connect(function(i)
-    if dragging and i.UserInputType == Enum.UserInputType.MouseMovement then
-        local dx = UserInputService:GetMouseLocation().X - smx
-        rotateAngle = math.clamp(sa + (dx / 400) * 360, -180, 180)
-        local pos = (rotateAngle + 180) / 360
-        knob.Position = UDim2.new(pos, -35, 0, 0)
-        angleLabel.Text = "↔ 拖动旋转 | " .. math.floor(rotateAngle) .. "°"
+local dragging = false; local startX = 0; local startValue = 0
+
+knob.MouseButton1Down:Connect(function(x) dragging = true; startX = x; startValue = rotateAngle end)
+UserInputService.InputChanged:Connect(function(input)
+    if dragging and input.UserInputType == Enum.UserInputType.MouseMovement then
+        local delta = input.Position.X - startX
+        rotateAngle = math.clamp(startValue + delta, -180, 180)
     end
 end)
-UserInputService.InputEnded:Connect(function(i)
-    if i.UserInputType == Enum.UserInputType.MouseButton1 then dragging = false end
+UserInputService.InputEnded:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 then dragging = false end
 end)
 
--- ==================== 每帧更新 ====================
+-- 玩家加入/离开事件 (骨骼)
+local function OnPlayerAdded(pl)
+    if pl == player then return end
+    pl.CharacterAdded:Connect(function()
+        task.wait(0.5)
+        if not Comp.BoneData[pl] then CreateBoneESP(pl) end
+    end)
+    if pl.Character then
+        task.wait(0.2)
+        if not Comp.BoneData[pl] then CreateBoneESP(pl) end
+    end
+end
+
+local function OnPlayerRemoving(pl)
+    if Comp.BoneData[pl] then
+        for _, l in ipairs(Comp.BoneData[pl].BoneLines) do l:Remove() end
+        Comp.BoneData[pl] = nil
+    end
+end
+
+for _, pl in ipairs(Players:GetPlayers()) do OnPlayerAdded(pl) end
+Players.PlayerAdded:Connect(OnPlayerAdded)
+Players.PlayerRemoving:Connect(OnPlayerRemoving)
+
+-- 每帧更新
 RunService.RenderStepped:Connect(function()
-    if not root or not root.Parent then return end
-    
-    UpdatePanelPositions()
-    
-    -- 滑条位置
-    sliderPart.CFrame = CFrame.new(root.Position + Vector3.new(0, 0, -6) + Vector3.new(0, 2.5, 0)) * CFrame.Angles(0, math.rad(180), 0)
+    if not root.Parent then return end
+
+    local rotateCF = CFrame.Angles(0, math.rad(rotateAngle), 0)
+    left.CFrame = rotateCF * leftRotation + (root.Position + leftOffset)
+    right.CFrame = rotateCF * rightRotation + (root.Position + rightOffset)
+
+    sliderPart.CFrame = CFrame.new(root.Position + forward * 5 + Vector3.new(0, 2.4, 0)) * CFrame.Angles(0, math.rad(180), 0)
 end)
 
--- 角色重生
-LocalPlayer.CharacterAdded:Connect(function(newChar)
-    char = newChar
-    root = char:WaitForChild("HumanoidRootPart")
-    hum = char:WaitForChild("Humanoid")
+-- 角色重生重新绑定
+player.CharacterAdded:Connect(function(newChar)
+    character = newChar
+    root = character:WaitForChild("HumanoidRootPart")
+    hum = character:WaitForChild("Humanoid")
 end)
 
-print("✅ VR风格3D面板 + 绕圈 加载完成!")
+print("✅ 秋雨脚本 + 3D面板 + 骨骼透视 加载完成!")
+print("📋 左面板=玩家列表 | 右面板=全部功能")
+print("🔄 顶部滑条拖动旋转面板")
+print("🦴 骨骼透视在ESP分类下，点击开关即可")
