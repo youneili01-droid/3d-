@@ -17,7 +17,7 @@ local State = {
     Flying = false, Spinning = false, Circling = false,
     NoClip = false, InfJump = false, Speed = 1,
     ESP = false, ESPBox = false, ESPName = false, ESPHealth = false, ESPDistance = false, ESPTracers = false,
-    ESPBones = false, -- 骨骼透视
+    ESPBones = false,
     Aimbot = false, AimbotVisible = false, Hitbox = false, HitboxSize = 5,
 }
 
@@ -26,10 +26,10 @@ local Comp = {
     SpinAV=nil, CircleConn=nil, CircleTarget=nil, CircleAngle=0,
     JumpConn=nil, NoClipConn=nil, SelTarget=nil, ESPConns={},
     AimbotConn=nil, HitboxConn=nil, HitboxParts={}, TrollObjs={},
-    BoneData={}, -- 骨骼数据
+    BoneData={},
 }
 
--- ==================== 功能函数(完整保留) ====================
+-- ==================== 功能函数 ====================
 local function StartFly()
     if State.Flying then return end; State.Flying = true
     local bv = Instance.new("BodyVelocity"); bv.MaxForce = Vector3.new(1,1,1)*50000; bv.Velocity = Vector3.zero; bv.Parent = root; Comp.FlyBV = bv
@@ -185,14 +185,126 @@ local function ToggleBoneESP()
     end
 end
 
--- ==================== ESP (原有) ====================
+-- ==================== 2D ESP (原有) ====================
 local ESPDrawings = {}
-local function CreateESP(pl) local d = {}; d.Box = Drawing.new("Square"); d.Box.Visible = false; d.Box.Color = Color3.fromRGB(255,255,255); d.Box.Thickness = 1.5; d.Box.Filled = false; d.Box.Transparency = 0.7; d.Name = Drawing.new("Text"); d.Name.Visible = false; d.Name.Color = Color3.fromRGB(255,255,255); d.Name.Size = 13; d.Name.Center = true; d.Name.Outline = true; d.Name.Font = 3; d.HBg = Drawing.new("Square"); d.HBg.Visible = false; d.HBg.Color = Color3.fromRGB(30,30,30); d.HBg.Thickness = 1; d.HBg.Filled = true; d.HBar = Drawing.new("Square"); d.HBar.Visible = false; d.HBar.Color = Color3.fromRGB(0,255,0); d.HBar.Thickness = 1; d.HBar.Filled = true; d.Dist = Drawing.new("Text"); d.Dist.Visible = false; d.Dist.Color = Color3.fromRGB(255,255,255); d.Dist.Size = 12; d.Dist.Center = true; d.Dist.Outline = true; d.Dist.Font = 3; d.Tracer = Drawing.new("Line"); d.Tracer.Visible = false; d.Tracer.Color = Color3.fromRGB(255,255,255); d.Tracer.Thickness = 1; d.Tracer.Transparency = 0.5; ESPDrawings[pl] = d end
-local function UpdateESP() local Camera = workspace.CurrentCamera; for pl, d in pairs(ESPDrawings) do if not pl or not pl.Parent then for _, v in pairs(d) do v:Remove() end; ESPDrawings[pl] = nil; continue end; local ch = pl.Character; if not ch or not ch:FindFirstChild("HumanoidRootPart") or not ch:FindFirstChild("Humanoid") then for _, v in pairs(d) do v.Visible = false end; continue end; if not root then continue end; local tr = ch.HumanoidRootPart; local th = ch.Humanoid; local pos, os = Camera:WorldToViewportPoint(tr.Position); if not os then for _, v in pairs(d) do v.Visible = false end; continue end; local dist = (root.Position - tr.Position).Magnitude; local scale = math.clamp(1/(dist*0.05),0.5,2); local bs = Vector2.new(40*scale, 60*scale); local bp = Vector2.new(pos.X-bs.X/2, pos.Y-bs.Y/2); if State.ESPBox then d.Box.Visible = true; d.Box.Size = bs; d.Box.Position = bp; d.Box.Color = (pl.TeamColor and pl.TeamColor.Color) or Color3.fromRGB(255,255,255) else d.Box.Visible = false end; if State.ESPName then d.Name.Visible = true; d.Name.Position = Vector2.new(pos.X, bp.Y-18); d.Name.Text = pl.Name else d.Name.Visible = false end; if State.ESPHealth then local h = th.Health; local mh = th.MaxHealth; local hp = math.clamp(h/mh,0,1); d.HBg.Visible = true; d.HBg.Size = Vector2.new(3, bs.Y); d.HBg.Position = Vector2.new(bp.X-6, bp.Y); d.HBar.Visible = true; d.HBar.Size = Vector2.new(3, bs.Y*hp); d.HBar.Position = Vector2.new(bp.X-6, bp.Y+bs.Y*(1-hp)); d.HBar.Color = hp>0.6 and Color3.fromRGB(0,255,0) or (hp>0.3 and Color3.fromRGB(255,255,0) or Color3.fromRGB(255,0,0)) else d.HBg.Visible = false; d.HBar.Visible = false end; if State.ESPDistance then d.Dist.Visible = true; d.Dist.Position = Vector2.new(pos.X, bp.Y+bs.Y+4); d.Dist.Text = math.floor(dist).."m" else d.Dist.Visible = false end; if State.ESPTracers then d.Tracer.Visible = true; d.Tracer.From = Vector2.new(Camera.ViewportSize.X/2, Camera.ViewportSize.Y); d.Tracer.To = Vector2.new(pos.X, bp.Y+bs.Y); d.Tracer.Color = Color3.fromRGB(255,255,255) else d.Tracer.Visible = false end end end
-RunService.RenderStepped:Connect(function() if State.ESP then UpdateESP() end; UpdateBones() end)
-local function ToggleESP() State.ESP = not State.ESP; if State.ESP then for _, pl in pairs(Players:GetPlayers()) do if pl ~= player then CreateESP(pl) end end; local pa = Players.PlayerAdded:Connect(function(pl) if pl ~= player then task.wait(1); CreateESP(pl) end end); table.insert(Comp.ESPConns, pa); local pr = Players.PlayerRemoving:Connect(function(pl) if ESPDrawings[pl] then for _, v in pairs(ESPDrawings[pl]) do v:Remove() end; ESPDrawings[pl] = nil end end); table.insert(Comp.ESPConns, pr) else for _, d in pairs(ESPDrawings) do for _, v in pairs(d) do v:Remove() end end; ESPDrawings = {}; for _, c in pairs(Comp.ESPConns) do c:Disconnect() end; Comp.ESPConns = {} end end
+local function CreateESP(pl) 
+    local d = {}; 
+    d.Box = Drawing.new("Square"); d.Box.Visible = false; d.Box.Color = Color3.fromRGB(255,255,255); d.Box.Thickness = 1.5; d.Box.Filled = false; d.Box.Transparency = 0.7; 
+    d.Name = Drawing.new("Text"); d.Name.Visible = false; d.Name.Color = Color3.fromRGB(255,255,255); d.Name.Size = 13; d.Name.Center = true; d.Name.Outline = true; d.Name.Font = 3; 
+    d.HBg = Drawing.new("Square"); d.HBg.Visible = false; d.HBg.Color = Color3.fromRGB(30,30,30); d.HBg.Thickness = 1; d.HBg.Filled = true; 
+    d.HBar = Drawing.new("Square"); d.HBar.Visible = false; d.HBar.Color = Color3.fromRGB(0,255,0); d.HBar.Thickness = 1; d.HBar.Filled = true; 
+    d.Dist = Drawing.new("Text"); d.Dist.Visible = false; d.Dist.Color = Color3.fromRGB(255,255,255); d.Dist.Size = 12; d.Dist.Center = true; d.Dist.Outline = true; d.Dist.Font = 3; 
+    d.Tracer = Drawing.new("Line"); d.Tracer.Visible = false; d.Tracer.Color = Color3.fromRGB(255,255,255); d.Tracer.Thickness = 1; d.Tracer.Transparency = 0.5; 
+    ESPDrawings[pl] = d 
+end
 
--- ==================== 3D面板创建函数 ====================
+local function UpdateESP() 
+    local Camera = workspace.CurrentCamera; 
+    for pl, d in pairs(ESPDrawings) do 
+        if not pl or not pl.Parent then 
+            for _, v in pairs(d) do v:Remove() end; 
+            ESPDrawings[pl] = nil; 
+            continue 
+        end; 
+        local ch = pl.Character; 
+        if not ch or not ch:FindFirstChild("HumanoidRootPart") or not ch:FindFirstChild("Humanoid") then 
+            for _, v in pairs(d) do v.Visible = false end; 
+            continue 
+        end; 
+        if not root then continue end; 
+        local tr = ch.HumanoidRootPart; 
+        local th = ch.Humanoid; 
+        local pos, os = Camera:WorldToViewportPoint(tr.Position); 
+        if not os then 
+            for _, v in pairs(d) do v.Visible = false end; 
+            continue 
+        end; 
+        local dist = (root.Position - tr.Position).Magnitude; 
+        local scale = math.clamp(1/(dist*0.05),0.5,2); 
+        local bs = Vector2.new(40*scale, 60*scale); 
+        local bp = Vector2.new(pos.X-bs.X/2, pos.Y-bs.Y/2); 
+        if State.ESPBox then 
+            d.Box.Visible = true; 
+            d.Box.Size = bs; 
+            d.Box.Position = bp; 
+            d.Box.Color = (pl.TeamColor and pl.TeamColor.Color) or Color3.fromRGB(255,255,255) 
+        else 
+            d.Box.Visible = false 
+        end; 
+        if State.ESPName then 
+            d.Name.Visible = true; 
+            d.Name.Position = Vector2.new(pos.X, bp.Y-18); 
+            d.Name.Text = pl.Name 
+        else 
+            d.Name.Visible = false 
+        end; 
+        if State.ESPHealth then 
+            local h = th.Health; 
+            local mh = th.MaxHealth; 
+            local hp = math.clamp(h/mh,0,1); 
+            d.HBg.Visible = true; 
+            d.HBg.Size = Vector2.new(3, bs.Y); 
+            d.HBg.Position = Vector2.new(bp.X-6, bp.Y); 
+            d.HBar.Visible = true; 
+            d.HBar.Size = Vector2.new(3, bs.Y*hp); 
+            d.HBar.Position = Vector2.new(bp.X-6, bp.Y+bs.Y*(1-hp)); 
+            d.HBar.Color = hp>0.6 and Color3.fromRGB(0,255,0) or (hp>0.3 and Color3.fromRGB(255,255,0) or Color3.fromRGB(255,0,0)) 
+        else 
+            d.HBg.Visible = false; 
+            d.HBar.Visible = false 
+        end; 
+        if State.ESPDistance then 
+            d.Dist.Visible = true; 
+            d.Dist.Position = Vector2.new(pos.X, bp.Y+bs.Y+4); 
+            d.Dist.Text = math.floor(dist).."m" 
+        else 
+            d.Dist.Visible = false 
+        end; 
+        if State.ESPTracers then 
+            d.Tracer.Visible = true; 
+            d.Tracer.From = Vector2.new(Camera.ViewportSize.X/2, Camera.ViewportSize.Y); 
+            d.Tracer.To = Vector2.new(pos.X, bp.Y+bs.Y); 
+            d.Tracer.Color = Color3.fromRGB(255,255,255) 
+        else 
+            d.Tracer.Visible = false 
+        end 
+    end 
+end
+
+local function ToggleESP() 
+    State.ESP = not State.ESP; 
+    if State.ESP then 
+        for _, pl in pairs(Players:GetPlayers()) do 
+            if pl ~= player then CreateESP(pl) end 
+        end; 
+        local pa = Players.PlayerAdded:Connect(function(pl) 
+            if pl ~= player then task.wait(1); CreateESP(pl) end 
+        end); 
+        table.insert(Comp.ESPConns, pa); 
+        local pr = Players.PlayerRemoving:Connect(function(pl) 
+            if ESPDrawings[pl] then 
+                for _, v in pairs(ESPDrawings[pl]) do v:Remove() end; 
+                ESPDrawings[pl] = nil 
+            end 
+        end); 
+        table.insert(Comp.ESPConns, pr) 
+    else 
+        for _, d in pairs(ESPDrawings) do 
+            for _, v in pairs(d) do v:Remove() end 
+        end; 
+        ESPDrawings = {}; 
+        for _, c in pairs(Comp.ESPConns) do c:Disconnect() end; 
+        Comp.ESPConns = {} 
+    end 
+end
+
+-- 合并渲染
+RunService.RenderStepped:Connect(function() 
+    if State.ESP then UpdateESP() end
+    UpdateBones() 
+end)
+
+-- ==================== 3D面板 ====================
 local rotateAngle = 0
 
 local function AddBtn(parent, text, callback)
@@ -208,7 +320,12 @@ local function AddBtn(parent, text, callback)
     btn.BorderSizePixel = 0
     btn.Parent = parent
     Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 10)
-    btn.MouseButton1Click:Connect(function() btn.BackgroundColor3 = Color3.fromRGB(30, 200, 80); task.wait(0.15); btn.BackgroundColor3 = Color3.fromRGB(30, 45, 70); callback() end)
+    btn.MouseButton1Click:Connect(function() 
+        btn.BackgroundColor3 = Color3.fromRGB(30, 200, 80); 
+        task.wait(0.15); 
+        btn.BackgroundColor3 = Color3.fromRGB(30, 45, 70); 
+        callback() 
+    end)
     return btn
 end
 
@@ -267,7 +384,6 @@ local function createPanel(side)
         frame.BorderSizePixel = 0; frame.Parent = gui
         Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 35)
 
-        -- 标题
         local topBar = Instance.new("Frame")
         topBar.Size = UDim2.new(1, 0, 0, 36)
         topBar.BackgroundColor3 = Color3.fromRGB(255, 255, 255); topBar.BackgroundTransparency = 0.92
@@ -279,7 +395,6 @@ local function createPanel(side)
         title.TextColor3 = Color3.fromRGB(200, 220, 255); title.TextSize = 14; title.Font = Enum.Font.GothamBold
         title.TextXAlignment = Enum.TextXAlignment.Left; title.Parent = topBar
 
-        -- 滚动内容区
         local sf = Instance.new("ScrollingFrame")
         sf.Size = UDim2.new(1, 0, 1, -100); sf.Position = UDim2.new(0, 0, 0, 40)
         sf.BackgroundTransparency = 1; sf.BorderSizePixel = 0
@@ -293,10 +408,11 @@ local function createPanel(side)
             sf.CanvasSize = UDim2.new(0, 0, 0, list.AbsoluteContentSize.Y + 10)
         end)
 
-        -- 内容
         if side == "left" then
             local function refresh()
-                for _, c in ipairs(sf:GetChildren()) do if c:IsA("TextButton") or c:IsA("Frame") then c:Destroy() end end
+                for _, c in ipairs(sf:GetChildren()) do 
+                    if c:IsA("TextButton") or c:IsA("Frame") then c:Destroy() end 
+                end
                 for _, pl in ipairs(Players:GetPlayers()) do
                     if pl ~= player then
                         AddBtn(sf, " " .. pl.Name, function() TeleportToPlayer(pl) end)
@@ -307,7 +423,7 @@ local function createPanel(side)
             Players.PlayerAdded:Connect(refresh)
             Players.PlayerRemoving:Connect(refresh)
         elseif side == "right" then
-            -- ESP
+            -- ESP 分类
             local espLbl = Instance.new("TextLabel")
             espLbl.Size = UDim2.new(1, 0, 0, 18); espLbl.BackgroundTransparency = 1
             espLbl.Text = "——  ESP ——"; espLbl.TextColor3 = Color3.fromRGB(150, 180, 220)
@@ -329,11 +445,11 @@ local function createPanel(side)
             funcLbl.TextSize = 11; funcLbl.Font = Enum.Font.GothamBold; funcLbl.TextXAlignment = Enum.TextXAlignment.Left
             funcLbl.Parent = sf
 
-            AddToggle(sf, " 飞行", false, function(v) if v then StartFly() else StopFly() end end)
-            AddToggle(sf, " 自转", false, function(v) if v then StartSpin() else StopSpin() end end)
-            AddToggle(sf, " 无限跳", false, function(v) ToggleInfJump() end)
-            AddToggle(sf, " 穿墙", false, function(v) ToggleNoClip() end)
-            AddBtn(sf, " 加速 (" .. State.Speed .. "x)", function() CycleSpeed() end)
+            AddToggle(sf, "飞行", false, function(v) if v then StartFly() else StopFly() end end)
+            AddToggle(sf, "自转", false, function(v) if v then StartSpin() else StopSpin() end end)
+            AddToggle(sf, "无限跳", false, function(v) ToggleInfJump() end)
+            AddToggle(sf, "穿墙", false, function(v) ToggleNoClip() end)
+            AddBtn(sf, "加速 (" .. State.Speed .. "x)", function() CycleSpeed() end)
 
             -- 娱乐
             local trollLbl = Instance.new("TextLabel")
@@ -342,14 +458,14 @@ local function createPanel(side)
             trollLbl.TextSize = 11; trollLbl.Font = Enum.Font.GothamBold; trollLbl.TextXAlignment = Enum.TextXAlignment.Left
             trollLbl.Parent = sf
 
-            AddBtn(sf, " 绕圈", function() if State.Circling then StopCircle() elseif GetTarget() then StartCircle(GetTarget()) end end)
-            AddBtn(sf, " 举手", function() TrollHandsUp(GetTarget()) end)
-            AddBtn(sf, " 摔倒", function() TrollSit(GetTarget()) end)
-            AddBtn(sf, " 冻结", function() TrollFreeze(GetTarget()) end)
-            AddBtn(sf, " 弹飞", function() TrollFling(GetTarget()) end)
-            AddBtn(sf, " 转圈", function() TrollSpin(GetTarget()) end)
-            AddBtn(sf, " 倒立", function() TrollFlip(GetTarget()) end)
-            AddBtn(sf, " 恢复", function() ClearTroll() end)
+            AddBtn(sf, "绕圈", function() if State.Circling then StopCircle() elseif GetTarget() then StartCircle(GetTarget()) end end)
+            AddBtn(sf, "举手", function() TrollHandsUp(GetTarget()) end)
+            AddBtn(sf, "摔倒", function() TrollSit(GetTarget()) end)
+            AddBtn(sf, "冻结", function() TrollFreeze(GetTarget()) end)
+            AddBtn(sf, "弹飞", function() TrollFling(GetTarget()) end)
+            AddBtn(sf, "转圈", function() TrollSpin(GetTarget()) end)
+            AddBtn(sf, "倒立", function() TrollFlip(GetTarget()) end)
+            AddBtn(sf, "恢复", function() ClearTroll() end)
 
             -- 战斗
             local combatLbl = Instance.new("TextLabel")
@@ -358,9 +474,9 @@ local function createPanel(side)
             combatLbl.TextSize = 11; combatLbl.Font = Enum.Font.GothamBold; combatLbl.TextXAlignment = Enum.TextXAlignment.Left
             combatLbl.Parent = sf
 
-            AddToggle(sf, " 自瞄", false, function(v) ToggleAimbot() end)
-            AddToggle(sf, " 可视检查（建议开）", false, function(v) State.AimbotVisible = v end)
-            AddToggle(sf, " 范围伤害", false, function(v) ToggleHitbox() end)
+            AddToggle(sf, "自瞄", false, function(v) ToggleAimbot() end)
+            AddToggle(sf, "可视检查（建议开）", false, function(v) State.AimbotVisible = v end)
+            AddToggle(sf, "范围伤害", false, function(v) ToggleHitbox() end)
             AddBtn(sf, "🔺 范围+", function() State.HitboxSize = math.min(State.HitboxSize+1, 20); if State.Hitbox then ToggleHitbox(); ToggleHitbox() end end)
             AddBtn(sf, "🔻 范围-", function() State.HitboxSize = math.max(State.HitboxSize-1, 2); if State.Hitbox then ToggleHitbox(); ToggleHitbox() end end)
 
@@ -372,7 +488,7 @@ local function createPanel(side)
             otherLbl.Parent = sf
 
             AddBtn(sf, "⏹ 停止全部", function() StopAll() end)
-            AddBtn(sf, " QQ群: 1051933529", function() if setclipboard then setclipboard("1051933529") end end)
+            AddBtn(sf, "QQ群: 1051933529", function() if setclipboard then setclipboard("1051933529") end end)
         end
 
         -- 收起按钮
@@ -409,7 +525,7 @@ end
 local left = createPanel("left")
 local right = createPanel("right")
 
--- 面板位置(原始设置)
+-- 面板位置
 local startCF = root.CFrame
 local forward = startCF.LookVector
 local rightVec = startCF.RightVector
@@ -423,7 +539,7 @@ local rightCF = CFrame.lookAt(root.Position + rightOffset, root.Position) * CFra
 local leftRotation = leftCF - leftCF.Position
 local rightRotation = rightCF - rightCF.Position
 
--- 滑条(原始代码)
+-- 滑条
 local sliderPart = Instance.new("Part")
 sliderPart.Anchored = true; sliderPart.CanCollide = false; sliderPart.CastShadow = false
 sliderPart.Transparency = 1; sliderPart.Size = Vector3.new(3, 0.35, 0.08); sliderPart.Parent = workspace
@@ -491,7 +607,7 @@ RunService.RenderStepped:Connect(function()
     sliderPart.CFrame = CFrame.new(root.Position + forward * 5 + Vector3.new(0, 2.4, 0)) * CFrame.Angles(0, math.rad(180), 0)
 end)
 
--- 角色重生重新绑定
+-- 角色重生
 player.CharacterAdded:Connect(function(newChar)
     character = newChar
     root = character:WaitForChild("HumanoidRootPart")
